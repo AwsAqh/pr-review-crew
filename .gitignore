@@ -1,0 +1,8 @@
+node_modules/
+work/
+dist/
+.env
+.env.*
+!.env.example
+eval-results.json
+pr.diff

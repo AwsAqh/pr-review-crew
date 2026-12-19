@@ -1,0 +1,101 @@
+# PR Review Crew
+
+PR Review Crew helps a developer review a pull request diff. A planner sets the focus, specialist agents examine the change in parallel, and a critic checks their proposed findings against the changed lines. A person makes the final decision.
+
+## Presentation
+
+Open the [PowerPoint walkthrough](outputs/PR-Review-Crew.pptx) for the workflow, local setup, AgentGuard budget, and the real PR run. A [narrated video](outputs/PR-Review-Crew-Explained.mp4) covers the same concepts.
+
+## What is implemented
+
+The project uses TypeScript, Express, LangGraph and Zod. AgentGuard checks the run budget before each model call. The API keeps runs in memory and records approval decisions. The current build has no GitHub posting integration, React interface or PostgreSQL persistence.
+
+## Workflow
+
+```mermaid
+flowchart TD
+  A[PR diff] --> B[Planner]
+  B --> C[Bugs]
+  B --> D[Security]
+  B --> E[Tests]
+  C --> F[Critic]
+  D --> F
+  E --> F
+  F -->|At most one retry| C
+  F -->|At most one retry| D
+  F -->|At most one retry| E
+  F --> G[Human decision]
+  H[AgentGuard budget] -. checks each model call .-> B
+  H -.-> C
+  H -.-> D
+  H -.-> E
+  H -.-> F
+```
+
+The agents use different instructions with the configured model. LangGraph controls execution and Zod validates response structure. The critic can reject unsupported findings. If the critic fails, the API withholds unverified findings.
+
+## Run locally
+
+Install Node.js 20 or newer and obtain an OpenRouter API key. In PowerShell, run the following from the project folder.
+
+```powershell
+npm install
+$env:OPENROUTER_API_KEY = "YOUR_KEY"
+$env:MODEL = "openrouter/free"
+npm run dev
+```
+
+The service listens on port 3000 by default. Keep the key in your terminal environment and out of repository files. You can also use `OPENAI_API_KEY` with an OpenAI model.
+
+## Submit a review
+
+The API accepts a repository name, PR number and diff. For example, with GitHub CLI available, fetch a public PR diff and send it to the local service.
+
+```powershell
+gh pr diff 7391 --repo fastify/fastify | Set-Content -Encoding utf8 .\pr.diff
+$body = @{
+  owner = "fastify"
+  repo = "fastify"
+  number = 7391
+  diff = Get-Content -Raw .\pr.diff
+} | ConvertTo-Json -Depth 5
+$review = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/reviews -ContentType "application/json" -Body $body
+$review.review
+$review.traces
+```
+
+Inspect a saved run with `GET /api/reviews/:runId`. Record a decision with `POST /api/reviews/:runId/approval` and a JSON body containing `{"decision":"approve"}` or `{"decision":"reject"}`. This records the decision in memory. It does not post a GitHub review.
+
+## AgentGuard and time limits
+
+For free OpenRouter models, the project defaults to a run budget of $0.00001. Each call reserves $0.000001 as an internal meter unit. The provider price for a free model is $0. For paid models, set `MAX_RUN_COST_USD`, `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION` using the provider's rates.
+
+The current implementation reserves and settles estimated cost. It does not reconcile against provider billing, so the paid model limit depends on those estimates. Configure `AGENT_MAX_TOKENS`, `AGENT_TIMEOUT_MS` and `REVIEW_TIMEOUT_MS` to adjust limits. Traces contain the agent input and output, latency, estimated token counts, cost estimate and reservation.
+
+## Real PR run
+
+We ran the graph against [Fastify PR #7391](https://github.com/fastify/fastify/pull/7391) using `liquid/lfm-3-1.7b:free` through OpenRouter. The helper invoked the exported graph directly because the desktop shell proxy intercepted the local HTTP request.
+
+| Component | Observed result |
+| --- | --- |
+| Planner | Completed in 21.3 seconds |
+| Bugs, security and tests | Each timed out at 60 seconds |
+| Critic | Timed out at 60 seconds |
+| Total elapsed | 141.4 seconds |
+| Verified findings | 0 |
+| Provider price | $0 |
+| AgentGuard reservations | Up to $0.000005 in internal meter units |
+
+The run ended without verified findings. It cannot establish review quality. No GitHub comment or merge occurred. Trace token fields use prompt length and the configured output limit as estimates, and do not report actual provider usage.
+
+## Evaluate the crew
+
+With the service running in one terminal, run the evaluation in another.
+
+```powershell
+npm run eval
+```
+
+The harness compares a single reviewer with the crew on 15 planted issues and five clean changes. It reports recall, precision, false positives, estimated cost and elapsed time, and writes `eval-results.json`. The scorer matches expected files and diagnostic terms, so inspect borderline cases manually. Set `EVAL_BASE_URL` or `EVAL_OUTPUT` to change the service URL or report path.
+
+No completed benchmark results are included. The real PR run above was a timeout example and cannot serve as a benchmark comparison.
