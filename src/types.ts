@@ -15,9 +15,9 @@ export const FindingSchema = z.object({
 });
 export const ReviewSchema = z.object({ summary: z.string().max(3000), findings: z.array(FindingSchema).max(60) });
 export const AgentOutputSchema = z.object({ findings: z.array(z.object({
-  title: z.string().min(1).max(160), category: FindingCategorySchema,
+  title: z.string().min(1).max(160),
   severity: z.enum(["critical", "high", "medium", "low"]),
-  file: z.string().min(1), line: z.number().int().positive(), endLine: z.number().int().positive().optional(), explanation: z.string().min(1).max(3000),
+  file: z.string().min(1), line: z.number().int().positive(), endLine: z.number().int().positive(), explanation: z.string().min(1).max(3000),
   suggestion: z.string().max(3000).optional(),
 })).max(30) });
 export const PlanSchema = z.object({ reviewers: z.array(z.enum(["security", "bugs", "tests"])).min(1).max(3) });
