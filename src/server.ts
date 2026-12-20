@@ -26,7 +26,7 @@ const model = new ChatOpenAI({ model: modelName, apiKey: providerApiKey, tempera
 const runs = new Map<string, ReviewState>();
 const requestSchema = z.object({ owner: z.string().regex(/^[A-Za-z0-9-]+$/), repo: z.string().min(1), number: z.number().int().positive(), diff: z.string().min(1).max(1_000_000), strategy: z.enum(["crew", "single"]).optional() });
 const reviewerNames: ReviewerName[] = ["security", "bugs", "tests"];
-const reviewerPrompt: Record<ReviewerName, string> = {
+const categoryGuide = "Classify by the underlying defect, not by your reviewer specialty. Use one stable category: null_safety, authorization, injection, secret_exposure, path_traversal, cookie_security, bounds, async_flow, error_handling, configuration, unit_conversion, mutation, argument_order, resource_lifecycle, test_coverage, data_integrity, performance, api_contract, or other. Use the same category for the same defect across reviewers. Include line and optional endLine for the changed-line range."; const reviewerPrompt: Record<ReviewerName, string> = {
   security: "Find exploitable security vulnerabilities introduced by the patch: injection, auth, secrets, unsafe deserialization, path traversal, and access control.",
   bugs: "Find concrete correctness defects introduced by this patch: broken behavior, edge cases, invalid assumptions, and regressions.",
   tests: "Find important changed behavior that lacks or breaks tests. Report only actionable defects or meaningful test gaps introduced by this patch.",
@@ -99,7 +99,7 @@ function makeReviewerNode(agent: ReviewerName) {
     }
     const user = `${reviewerPrompt[agent]}\nCritic feedback from previous pass (if any): ${state.criticFeedback || "none"}\n${diff}`;
     try {
-      const result = await callStructured({ runId: state.runId, agent, system: `${baseSystem} Your specialty is ${agent}. Return an object with a findings array.`, user, schema: AgentOutputSchema });
+      const result = await callStructured({ runId: state.runId, agent, system: `${baseSystem} ${categoryGuide} Your specialty is ${agent}. Return an object with a findings array.`, user, schema: AgentOutputSchema });
       const findings: Finding[] = result.value.findings.map((item, i) => FindingSchema.parse({ ...item, id: `${agent}-${attempt}-${i + 1}`, agent }));
       return { outcomes: { [agent]: { findings, status: "ok" } }, traces: [trace(agent, user, JSON.stringify(findings), "ok", started, attempt, result)] };
     } catch (error) {
@@ -109,24 +109,54 @@ function makeReviewerNode(agent: ReviewerName) {
   };
 }
 
+const severityRank: Record<Finding["severity"], number> = { low: 0, medium: 1, high: 2, critical: 3 };
+function dedupeFindings(findings: Finding[]): { findings: Finding[]; duplicateGroups: string[][] } {
+  const merged = new Map<string, Finding>();
+  const duplicateGroups = new Map<string, string[]>();
+  for (const finding of findings) {
+    const startLine = finding.line;
+    const endLine = Math.max(startLine, finding.endLine ?? startLine);
+    const file = finding.file.replace(/\\/g, "/");
+    const key = JSON.stringify([file, startLine, endLine, finding.category]);
+    const prior = merged.get(key);
+    if (!prior) {
+      merged.set(key, finding);
+      duplicateGroups.set(key, [finding.id]);
+      continue;
+    }
+    const priorIds = duplicateGroups.get(key)!;
+    priorIds.push(finding.id);
+    const preferred = severityRank[finding.severity] > severityRank[prior.severity]
+      || (finding.severity === prior.severity && finding.explanation.length > prior.explanation.length) ? finding : prior;
+    const explanation = finding.explanation.length > prior.explanation.length ? finding.explanation : prior.explanation;
+    const suggestion = (finding.suggestion?.length ?? 0) > (prior.suggestion?.length ?? 0) ? finding.suggestion : prior.suggestion;
+    merged.set(key, { ...preferred, line: startLine, ...(endLine > startLine ? { endLine } : {}), severity: severityRank[finding.severity] > severityRank[prior.severity] ? finding.severity : prior.severity, explanation, suggestion });
+  }
+  return {
+    findings: [...merged.values()],
+    duplicateGroups: [...duplicateGroups.values()].filter((ids) => ids.length > 1),
+  };
+}
+
 async function critic(state: typeof State.State): Promise<Partial<typeof State.State>> {
   const started = Date.now();
   const findings = Object.values(state.outcomes).flatMap((outcome) => outcome?.findings ?? []);
-  const user = `Review each candidate independently against the changed lines. Accept only concrete, actionable defects that this patch introduces and that the diff supports. Reject speculative, pre-existing, and unsupported claims. Group candidates that describe the same underlying defect, even when different agents use different wording; keep only the clearest supported candidate for each distinct defect and reject the other candidates as duplicates with a reason. Do not merge genuinely different defects just because they share a file or line. Return acceptedIds for the kept findings and rejected entries for every other candidate. Set requestRetry to false when the only rejections are duplicates or unsupported claims; request retry only when a fixable evidence gap could produce a better finding.\nCandidates: ${JSON.stringify(findings)}\n${untrustedDiff(state.pullRequest.diff)}`;
+  const user = `Review each candidate independently against the changed lines. Accept only concrete, actionable defects that this patch introduces and that the diff supports. Reject speculative, pre-existing, and unsupported claims. Treat category as the underlying defect type, never as the reviewer agent. Group candidates with the same file, changed-line range, and category when they describe the same underlying defect, even when different agents use different wording; keep only the clearest supported candidate for each distinct defect and reject the other candidates as duplicates with a reason. Do not merge genuinely different defects just because they share a file or line. Return acceptedIds for the kept findings and rejected entries for every other candidate. Set requestRetry to false when the only rejections are duplicates or unsupported claims; request retry only when a fixable evidence gap could produce a better finding.\nCandidates: ${JSON.stringify(findings)}\n${untrustedDiff(state.pullRequest.diff)}`;
   try {
-    const result = await callStructured({ runId: state.runId, agent: "critic", system: `${baseSystem} You are a skeptical independent reviewer. Return acceptedIds, rejected entries with reasons, requestRetry, and a concise summary.`, user, schema: CriticSchema });
+    const result = await callStructured({ runId: state.runId, agent: "critic", system: `${baseSystem} ${categoryGuide} You are a skeptical independent reviewer. Return acceptedIds, rejected entries with reasons, requestRetry, and a concise summary.`, user, schema: CriticSchema });
     const accepted = new Set(result.value.acceptedIds);
     const rejected = new Map(result.value.rejected.map((r) => [r.findingId, r.reason]));
     const finalPass = state.criticRetry >= 1;
     const kept = findings.filter((f) => accepted.has(f.id) && !rejected.has(f.id));
+    const deduplicated = dedupeFindings(kept);
     const retry = !finalPass && result.value.requestRetry && result.value.rejected.length > 0;
     const retryIds = new Set(result.value.rejected.map((r) => r.findingId));
     const feedback = result.value.rejected.map((r) => `${r.findingId}: ${r.reason}`).join("\n");
-    const review = ReviewSchema.parse({ summary: result.value.summary, findings: retry ? [] : kept });
+    const review = ReviewSchema.parse({ summary: result.value.summary, findings: retry ? [] : deduplicated.findings });
     return {
       review, criticFeedback: retry ? feedback : "", criticRetry: retry ? state.criticRetry + 1 : state.criticRetry,
       ...(retry ? { outcomes: Object.fromEntries(reviewerNames.map((name) => [name, { findings: (state.outcomes[name]?.findings ?? []).filter((f) => !retryIds.has(f.id)), status: state.outcomes[name]?.status ?? "ok" }])) } : {}),
-      traces: [trace("critic", user, JSON.stringify(result.value), "ok", started, state.criticRetry, result)],
+      traces: [trace("critic", user, JSON.stringify({ decision: result.value, deterministicDuplicateGroups: deduplicated.duplicateGroups }), "ok", started, state.criticRetry, result)],
     };
   } catch (error) {
     const message = isBudgetExceededError(error) ? "Run cost limit reached before critic call" : error instanceof Error ? error.message : "Critic failed";
@@ -157,7 +187,7 @@ export async function runSingle(state: ReviewState): Promise<ReviewState> {
   const started = Date.now();
   const user = `Review the full patch for concrete security vulnerabilities, correctness bugs, and important test gaps. Report only actionable issues introduced by changed lines.\n${untrustedDiff(state.pullRequest.diff)}`;
   try {
-    const result = await callStructured({ runId: state.runId, agent: "bugs", system: `${baseSystem} You are the single comprehensive pull request reviewer. Return an object with a findings array.`, user, schema: AgentOutputSchema });
+    const result = await callStructured({ runId: state.runId, agent: "bugs", system: `${baseSystem} ${categoryGuide} You are the single comprehensive pull request reviewer. Return an object with a findings array.`, user, schema: AgentOutputSchema });
     const findings: Finding[] = result.value.findings.map((item, i) => FindingSchema.parse({ ...item, id: `single-0-${i + 1}`, agent: "bugs" }));
     const review = ReviewSchema.parse({ summary: "Single-agent review; findings have not passed the crew critic.", findings });
     return { ...state, review, status: "awaiting_approval", traces: [trace("bugs", user, JSON.stringify(findings), "ok", started, 0, result)] };

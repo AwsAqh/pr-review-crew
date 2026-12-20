@@ -36,6 +36,17 @@ async function saveCheckpoint() {
   await writeFile(checkpointPath, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
 }
 
+const resetCrewIds = new Set((process.env.EVAL_RESET_CREW_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean));
+if (resetCrewIds.size) {
+  const before = completed.crew.length;
+  completed.crew = completed.crew.filter((row) => !resetCrewIds.has(row.id));
+  const removed = before - completed.crew.length;
+  if (removed) {
+    await saveCheckpoint();
+    console.log(`Reset ${removed} saved crew case(s) for rerun.`);
+  }
+}
+
 class EvalRequestError extends Error {
   constructor(message: string, readonly providerCalls: number) { super(message); }
 }

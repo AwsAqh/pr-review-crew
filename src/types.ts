@@ -1,16 +1,23 @@
 import { z } from "zod";
 
+export const FindingCategorySchema = z.enum([
+  "null_safety", "authorization", "injection", "secret_exposure", "path_traversal",
+  "cookie_security", "bounds", "async_flow", "error_handling", "configuration",
+  "unit_conversion", "mutation", "argument_order", "resource_lifecycle", "test_coverage",
+  "data_integrity", "performance", "api_contract", "other",
+]);
 export const FindingSchema = z.object({
-  id: z.string().min(1), title: z.string().min(1).max(160),
+  id: z.string().min(1), title: z.string().min(1).max(160), category: FindingCategorySchema,
   severity: z.enum(["critical", "high", "medium", "low"]),
-  file: z.string().min(1), line: z.number().int().positive(),
+  file: z.string().min(1), line: z.number().int().positive(), endLine: z.number().int().positive().optional(),
   explanation: z.string().min(1).max(3000), suggestion: z.string().max(3000).optional(),
   agent: z.enum(["security", "bugs", "tests"]),
 });
 export const ReviewSchema = z.object({ summary: z.string().max(3000), findings: z.array(FindingSchema).max(60) });
 export const AgentOutputSchema = z.object({ findings: z.array(z.object({
-  title: z.string().min(1).max(160), severity: z.enum(["critical", "high", "medium", "low"]),
-  file: z.string().min(1), line: z.number().int().positive(), explanation: z.string().min(1).max(3000),
+  title: z.string().min(1).max(160), category: FindingCategorySchema,
+  severity: z.enum(["critical", "high", "medium", "low"]),
+  file: z.string().min(1), line: z.number().int().positive(), endLine: z.number().int().positive().optional(), explanation: z.string().min(1).max(3000),
   suggestion: z.string().max(3000).optional(),
 })).max(30) });
 export const PlanSchema = z.object({ reviewers: z.array(z.enum(["security", "bugs", "tests"])).min(1).max(3) });
