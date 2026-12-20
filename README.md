@@ -101,14 +101,14 @@ The harness compares a single reviewer with the crew on 15 planted issues and fi
 
 ### Partial free-model run (pre-dedupe sample)
 
-On 2026-12-19, the harness was run with NVIDIA Nemotron 3 Ultra Free through OpenRouter. This table records the original pre-dedupe sample only; it is retained so the scorer penalty remains visible. After resetting the three old crew rows, two post-change rerun attempts ended with provider `Connection error` before any crew case completed. The current checkpoint contains all 20 single-agent cases and 0 of 20 crew cases. The historical rows below are not current results or a complete benchmark.
+On 2026-12-19, the harness was run with NVIDIA Nemotron 3 Ultra Free through OpenRouter. This table records the original pre-dedupe sample only; it is retained so the scorer penalty remains visible. After resetting the three old crew rows, two attempts ended with `Connection error`; a later attempt reached the inference endpoint but got `400 Provider returned error`. The public OpenRouter site and models API both returned HTTP 200, but no crew case completed after the changes. The current checkpoint contains all 20 single-agent cases and 0 of 20 crew cases. The historical rows below are not current results or a complete benchmark.
 
 | Strategy | Cases complete | Scorer matches on planted cases | Scorer false-positive findings | Precision from completed rows | Recall | Clean diffs flagged | Mean case time | Estimated cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Single reviewer | 20/20 | 15/15 | 2 | 15/17 (88.2%) | 15/15 (100%) | 2/5 | 11.3 s | $0.00 |
 | Crew | 3/20 | 3/3 completed planted cases | 5 | 3/8 (37.5%) on completed rows | 3/15 dataset coverage; incomplete | — (no clean case completed) | 44.7 s | $0.00 |
 
-The scorer matches an expected file and at least one expected diagnostic term. Its 15/15 single-reviewer recall is an upper bound, not proof that every finding is correct; a manual spot-check of the first three planted cases confirmed those findings, but the other cases were not individually adjudicated. In the crew sample, the 8 findings were duplicates of the same three underlying bugs: three reports for bug-01, three for bug-02, and two for bug-03. The scorer counts only one match per planted case, so it labels the five repeated reports as false-positive findings. This points to a critic deduplication gap, not five distinct spurious bugs. The critic prompt now requires a stable issue category and asks it to keep one clearest finding per defect. A deterministic post-critic pass also merges findings with the same normalized file, exact line range, and category. Two post-change attempts to rerun bug-01 failed with provider `Connection error`, so the dedupe change has not yet been measured. These remain heuristic scorer results, not human-adjudicated findings. The single reviewer used 20 completed model calls. The three completed crew cases each used five calls and took 61.6, 39.1 and 33.4 seconds. A later crew case exceeded the 60-second per-agent timeout and was not scored. The harness retained the checkpoint at `eval-progress.json`; it did not write `eval-results.json`. Cost is the app's estimate for successful free-model calls, not an OpenRouter billing export. Crew precision is calculated only on its three completed rows, and crew recall is incomplete; do not compare those partial values with the full single-reviewer score.
+The scorer matches an expected file and at least one expected diagnostic term. Its 15/15 single-reviewer recall is an upper bound, not proof that every finding is correct; a manual spot-check of the first three planted cases confirmed those findings, but the other cases were not individually adjudicated. In the crew sample, the 8 findings were duplicates of the same three underlying bugs: three reports for bug-01, three for bug-02, and two for bug-03. The scorer counts only one match per planted case, so it labels the five repeated reports as false-positive findings. This points to a critic deduplication gap, not five distinct spurious bugs. The critic prompt now requires a stable issue category and asks it to keep one clearest finding per defect. A deterministic post-critic pass also merges findings with the same normalized file, overlapping line ranges, and category. The targeted rerun has not completed: two requests failed with `Connection error`, and a later inference request returned `400 Provider returned error`. No new crew row has been scored. These remain heuristic scorer results, not human-adjudicated findings. The single reviewer used 20 completed model calls. The three completed crew cases each used five calls and took 61.6, 39.1 and 33.4 seconds. A later crew case exceeded the 60-second per-agent timeout and was not scored. The harness retained the checkpoint at `eval-progress.json`; it did not write `eval-results.json`. Cost is the app's estimate for successful free-model calls, not an OpenRouter billing export. Crew precision is calculated only on its three completed rows, and crew recall is incomplete; do not compare those partial values with the full single-reviewer score.
 
 Commands to rerun the three previous crew cases with the updated critic and dedupe (set your own key in the current PowerShell session; do not commit it):
 
@@ -120,8 +120,11 @@ $env:INPUT_USD_PER_MILLION = "0"
 $env:OUTPUT_USD_PER_MILLION = "0"
 $env:AGENT_MAX_TOKENS = "1000"
 $env:AGENT_TIMEOUT_MS = "120000"
+$env:MODEL_MAX_RETRIES = "0"
 $env:EVAL_RESET_CREW_IDS = "bug-01-null-deref,bug-02-inverted-auth,bug-03-off-by-one"
-$env:EVAL_MAX_PROVIDER_CALLS = "15"
+$env:EVAL_MAX_PROVIDER_CALLS = "50"
+$env:EVAL_CASE_RETRIES = "1"
+$env:EVAL_RETRY_DELAY_MS = "1500"
 npm run eval
 ```
 

@@ -134,30 +134,51 @@ function score(rows: EvalRow[]) {
 }
 
 const usedCalls = { value: 0 };
+const retrySetting = Number(process.env.EVAL_CASE_RETRIES ?? 1);
+const maxCaseRetries = Number.isFinite(retrySetting) ? Math.max(0, Math.floor(retrySetting)) : 1;
+const retryDelayMs = Math.max(0, Number(process.env.EVAL_RETRY_DELAY_MS ?? 1500));
 let stoppedForBudget = false;
 for (const strategy of strategies) {
   for (const item of cases) {
     if (completed[strategy].some((row) => row.id === item.id)) continue;
-    const maximumCallsForRequest = strategy === "single" ? 1 : 9;
+    const perAttemptMaximumCalls = strategy === "single" ? 1 : 9;
+    const maximumCallsForRequest = perAttemptMaximumCalls * (maxCaseRetries + 1);
     if (usedCalls.value + maximumCallsForRequest > maxProviderCalls) {
       stoppedForBudget = true;
       break;
     }
-    let row: EvalRow;
-    try { row = await review(strategy, item); }
-    catch (error) {
-      const spent = error instanceof EvalRequestError ? error.providerCalls : maximumCallsForRequest;
-      usedCalls.value += Math.min(spent, maximumCallsForRequest);
-      await saveCheckpoint();
-      console.error(`${error instanceof Error ? error.message : "Evaluation request failed"}\nSaved completed cases to ${checkpointPath}. Re-run later to resume.`);
-      process.exitCode = 2;
-      stoppedForBudget = true;
-      break;
+    const caseStarted = performance.now();
+    let failedAttemptCalls = 0;
+    let row: EvalRow | undefined;
+    for (let attempt = 0; attempt <= maxCaseRetries; attempt++) {
+      try {
+        row = await review(strategy, item);
+        break;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Evaluation request failed";
+        const spent = error instanceof EvalRequestError ? error.providerCalls : perAttemptMaximumCalls;
+        failedAttemptCalls += Math.min(spent, perAttemptMaximumCalls);
+        const transient = /connection error|network|econn|socket|fetch failed|timed? ?out|aborted due to timeout|\b(?:408|425|429|5\d\d)\b/i.test(message);
+        if (transient && attempt < maxCaseRetries) {
+          console.warn(`${strategy}/${item.id} transient failure; retrying once in ${retryDelayMs} ms.`);
+          await pause(retryDelayMs);
+          continue;
+        }
+        usedCalls.value += failedAttemptCalls;
+        await saveCheckpoint();
+        console.error(`${message}\nSaved completed cases to ${checkpointPath}. Re-run later to resume.`);
+        process.exitCode = 2;
+        stoppedForBudget = true;
+        break;
+      }
     }
+    if (stoppedForBudget) break;
+    if (!row) break;
+    row = { ...row, elapsedMs: performance.now() - caseStarted, providerCalls: row.providerCalls + failedAttemptCalls };
     usedCalls.value += row.providerCalls;
     completed[strategy].push(row);
     await saveCheckpoint();
-    console.log(`${strategy.padEnd(6)} ${item.id.padEnd(22)} ${(row.elapsedMs / 1000).toFixed(2)}s $${row.costUsd.toFixed(5)} ${row.findings.length} finding(s), ${row.providerCalls} call(s)`);
+    console.log(`${strategy.padEnd(6)} ${item.id.padEnd(22)} ${(row.elapsedMs / 1000).toFixed(2)}s $${row.costUsd.toFixed(5)} ${row.findings.length} finding(s), ${row.providerCalls} call(s) including retries`);
     await pause(Number(process.env.EVAL_PAUSE_MS ?? 250));
   }
   if (stoppedForBudget) break;
