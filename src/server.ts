@@ -55,7 +55,7 @@ async function callStructured<T>(args: { runId: string; agent: AgentName; system
   const hold = await guard.reserve({ runId: args.runId, agentId: args.agent }, usdToMicroUsd(holdUsd));
   let providerCallStarted = false;
   try {
-    const structuredModel = model.withStructuredOutput(args.schema, { name: `${args.agent}_result` });
+    const structuredModel = model.withStructuredOutput(args.schema, { name: `${args.agent}_result`, method: "functionCalling" });
     providerCallStarted = true;
     const value = await structuredModel.invoke([new SystemMessage(args.system), new HumanMessage(args.user)], { signal: AbortSignal.timeout(timeoutMs) });
     const validated = args.schema.parse(value);
@@ -153,7 +153,7 @@ export const graph = new StateGraph(State)
   .addEdge("retry_fanout", "tests")
   .compile();
 
-async function runSingle(state: ReviewState): Promise<ReviewState> {
+export async function runSingle(state: ReviewState): Promise<ReviewState> {
   const started = Date.now();
   const user = `Review the full patch for concrete security vulnerabilities, correctness bugs, and important test gaps. Report only actionable issues introduced by changed lines.\n${untrustedDiff(state.pullRequest.diff)}`;
   try {

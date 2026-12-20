@@ -98,4 +98,30 @@ npm run eval
 
 The harness compares a single reviewer with the crew on 15 planted issues and five clean changes. It reports recall, precision, false positives, estimated cost and elapsed time, and writes `eval-results.json`. The scorer matches expected files and diagnostic terms, so inspect borderline cases manually. Set `EVAL_BASE_URL` or `EVAL_OUTPUT` to change the service URL or report path.
 
-No completed benchmark results are included. The real PR run above was a timeout example and cannot serve as a benchmark comparison.
+
+### Partial free-model run
+
+On 2026-12-19, the harness was run with NVIDIA Nemotron 3 Ultra Free through OpenRouter. The saved checkpoint contains all 20 single-agent cases and 3 of 20 crew cases. It is not a complete benchmark, so these observations are not comparable full-dataset recall or precision scores.
+
+| Strategy | Cases complete | Scorer matches on planted cases | Scorer false-positive findings | Precision from completed rows | Recall | Clean diffs flagged | Mean case time | Estimated cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single reviewer | 20/20 | 15/15 | 2 | 15/17 (88.2%) | 15/15 (100%) | 2/5 | 11.3 s | $0.00 |
+| Crew | 3/20 | 3/3 completed planted cases | 5 | 3/8 (37.5%) on completed rows | 3/15 dataset coverage; incomplete | — (no clean case completed) | 44.7 s | $0.00 |
+
+The scorer matches an expected file and at least one expected diagnostic term. These are heuristic scorer results, not human-adjudicated findings. The single reviewer used 20 completed model calls. The three completed crew cases each used five calls and took 61.6, 39.1 and 33.4 seconds. A later crew case exceeded the 60-second per-agent timeout and was not scored. The harness retained the checkpoint at `eval-progress.json`; it did not write `eval-results.json`. Cost is the app's estimate for successful free-model calls, not an OpenRouter billing export. Crew precision is calculated only on its three completed rows, and crew recall is incomplete; do not compare those partial values with the full single-reviewer score.
+
+Commands used for the resumed run (set your own key in the current PowerShell session; do not commit it):
+
+```powershell
+$env:OPENROUTER_API_KEY = "YOUR_KEY"
+$env:MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+$env:MAX_RUN_COST_USD = "0.00001"
+$env:INPUT_USD_PER_MILLION = "0"
+$env:OUTPUT_USD_PER_MILLION = "0"
+$env:AGENT_MAX_TOKENS = "1000"
+$env:AGENT_TIMEOUT_MS = "60000"
+$env:EVAL_MAX_PROVIDER_CALLS = "50"
+npm run eval
+```
+
+The runner resumes from `eval-progress.json` when the model and dataset size match. OpenRouter documents a 50-free-request daily limit for accounts below its stated credit threshold, and this crew needs multiple calls per case. See the [OpenRouter free-model limits](https://openrouter.ai/docs/faq). The model was selected for its agent workflow and coding focus; see its [OpenRouter model page](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free). For a portfolio benchmark, finish all 20 cases for both strategies and use the generated full report.
