@@ -74,19 +74,30 @@ The current implementation reserves and settles estimated cost. It does not reco
 
 ## Real PR run
 
-We ran the graph against [Fastify PR #7391](https://github.com/fastify/fastify/pull/7391) using `liquid/lfm-3-1.7b:free` through OpenRouter. The helper invoked the exported graph directly because the desktop shell proxy intercepted the local HTTP request.
+On 2026-12-20, the graph completed a real review of [Fastify PR #7391](https://github.com/fastify/fastify/pull/7391), “fix: register `/prefix/` and not `/prefix//` with `prefixTrailingSlash: 'slash'`.” The patch changes route registration and adds regression tests for prefixes ending in a slash. Its head commit was `3f5373d1cebad7600bcf15ebc2fe34296126b86b`. The run used OpenRouter's `openai/gpt-4.1-mini` route and the project's AgentGuard run budget.
 
-| Component | Observed result |
-| --- | --- |
-| Planner | Completed in 21.3 seconds |
-| Bugs, security and tests | Each timed out at 60 seconds |
-| Critic | Timed out at 60 seconds |
-| Total elapsed | 141.4 seconds |
-| Verified findings | 0 |
-| Provider price | $0 |
-| AgentGuard reservations | Up to $0.000005 in internal meter units |
+To reproduce from PowerShell, fetch the public diff, set the model and price limits, then run the one-off driver. Keep your API key in the current shell; replace the placeholder with your own key.
 
-The run ended without verified findings. It cannot establish review quality. No GitHub comment or merge occurred. Trace token fields use prompt length and the configured output limit as estimates, and do not report actual provider usage.
+```powershell
+gh pr diff 7391 --repo fastify/fastify | Set-Content -Encoding utf8 .\pr.diff
+$env:OPENROUTER_API_KEY = "YOUR_KEY"
+$env:MODEL = "openai/gpt-4.1-mini"
+$env:MAX_RUN_COST_USD = "0.05"
+$env:INPUT_USD_PER_MILLION = "0.4"
+$env:OUTPUT_USD_PER_MILLION = "1.6"
+$env:AGENT_MAX_TOKENS = "1200"
+$env:AGENT_TIMEOUT_MS = "120000"
+$env:MODEL_MAX_RETRIES = "0"
+$env:REVIEW_LIBRARY_MODE = "1"
+npx tsx scripts/review-real-pr.ts
+Remove-Item Env:OPENROUTER_API_KEY
+```
+
+Observed result: planner, bugs, tests and critic completed; the planner skipped security for this route-only patch. The graph took 6.8 seconds overall. Agent latencies were planner 1.25s, bugs 2.69s, tests 2.66s and critic 2.84s (reviewer nodes run in parallel). The critic accepted one medium-severity candidate: the changed route code might mishandle the empty path when the prefix ends in `/`. I inspected the patch and rejected that candidate: the same patch adds tests asserting `/prefix/` returns 200 and `/prefix//` returns 404, directly exercising this path construction. No actionable finding remained after human review.
+
+The trace estimates 16,572 input tokens and 4,800 output tokens and totals $0.01431 at the configured OpenRouter rates. Input tokens are estimated from prompt character counts, and output tokens use the 1,200-token per-call ceiling; these are application estimates, not provider-reported usage or a billing receipt. AgentGuard's $0.05 run budget admitted and settled the four calls at an estimated $0.01431 reservation total. A [sanitized trace](examples/fastify-7391-trace.json) includes the result and per-agent metrics without prompt contents or credentials. The full local trace is at `work/real-pr-7391-run.json` (ignored by Git). Human review rejected the candidate; the run did not post a GitHub comment or merge the PR.
+
+Earlier attempt: `liquid/lfm-3-1.7b:free` timed out and returned no findings. This successful run shows the graph can complete on this PR and route; one run does not establish review quality or benchmark performance.
 
 ## Evaluate the crew
 
@@ -97,6 +108,8 @@ npm run eval
 ```
 
 The harness compares a single reviewer with the crew on 15 planted issues and five clean changes. It reports recall, precision, false positives, estimated cost and elapsed time, and writes `eval-results.json`. The scorer matches expected files and diagnostic terms, so inspect borderline cases manually. Set `EVAL_BASE_URL` or `EVAL_OUTPUT` to change the service URL or report path.
+
+Reviewed a real Fastify PR end to end in about 7 seconds for an estimated $0.01. Full benchmark results are not included yet; this single real PR run is not a benchmark comparison.
 
 
 ### Partial free-model run (pre-dedupe sample)

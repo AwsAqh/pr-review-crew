@@ -181,13 +181,14 @@ async function critic(state: typeof State.State): Promise<Partial<typeof State.S
   try {
     const result = await callStructured({ runId: state.runId, agent: "critic", system: `${baseSystem} Categories are assigned deterministically from finding text and represent defect type, not reviewer agent. You are a skeptical independent reviewer. Return acceptedIds, rejected entries with reasons, requestRetry, and a concise summary.`, user, schema: CriticSchema });
     const accepted = new Set(result.value.acceptedIds);
-    const rejected = new Map(result.value.rejected.map((r) => [r.findingId, r.reason]));
+    const rejectedEntries = result.value.rejected.map((r) => ({ findingId: "findingId" in r ? r.findingId : r.id, reason: r.reason }));
+    const rejected = new Map(rejectedEntries.map((r) => [r.findingId, r.reason]));
     const finalPass = state.criticRetry >= 1;
     const kept = findings.filter((f) => accepted.has(f.id) && !rejected.has(f.id));
     const deduplicated = dedupeFindings(kept);
-    const retry = !finalPass && result.value.requestRetry && result.value.rejected.length > 0;
-    const retryIds = new Set(result.value.rejected.map((r) => r.findingId));
-    const feedback = result.value.rejected.map((r) => `${r.findingId}: ${r.reason}`).join("\n");
+    const retry = !finalPass && result.value.requestRetry && rejectedEntries.length > 0;
+    const retryIds = new Set(rejectedEntries.map((r) => r.findingId));
+    const feedback = rejectedEntries.map((r) => `${r.findingId}: ${r.reason}`).join("\n");
     const review = ReviewSchema.parse({ summary: result.value.summary, findings: retry ? [] : deduplicated.findings });
     return {
       review, criticFeedback: retry ? feedback : "", criticRetry: retry ? state.criticRetry + 1 : state.criticRetry,

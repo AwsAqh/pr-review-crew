@@ -21,9 +21,13 @@ export const AgentOutputSchema = z.object({ findings: z.array(z.object({
   suggestion: z.string().max(3000).optional(),
 })).max(30) });
 export const PlanSchema = z.object({ reviewers: z.array(z.enum(["security", "bugs", "tests"])).min(1).max(3) });
+const CriticRejectedSchema = z.union([
+  z.object({ findingId: z.string(), reason: z.string().min(1).max(1000) }),
+  z.object({ id: z.string(), reason: z.string().min(1).max(1000) }),
+]);
 export const CriticSchema = z.object({
   acceptedIds: z.array(z.string()),
-  rejected: z.array(z.object({ findingId: z.string(), reason: z.string().min(1).max(1000) })),
+  rejected: z.array(CriticRejectedSchema),
   requestRetry: z.boolean(), summary: z.string().max(3000),
 });
 export type Finding = z.infer<typeof FindingSchema>;
