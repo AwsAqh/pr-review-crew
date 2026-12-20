@@ -12,6 +12,9 @@ const baseUrl = (process.env.EVAL_BASE_URL ?? "http://localhost:3000").replace(/
 const strategies = ["single", "crew"] as const;
 const model = process.env.MODEL ?? "openrouter/free";
 const checkpointPath = process.env.EVAL_CHECKPOINT ?? "eval-progress.json";
+const requestedCaseIds = new Set((process.env.EVAL_CASE_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean));
+const evalCases = requestedCaseIds.size ? cases.filter((item) => requestedCaseIds.has(item.id)) : cases;
+if (requestedCaseIds.size !== evalCases.length) throw new Error("EVAL_CASE_IDS contains an unknown or duplicate case id");
 const maxProviderCalls = Number(process.env.EVAL_MAX_PROVIDER_CALLS ?? Number.POSITIVE_INFINITY);
 const inProcess = process.env.EVAL_HTTP !== "1";
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -139,7 +142,7 @@ const maxCaseRetries = Number.isFinite(retrySetting) ? Math.max(0, Math.floor(re
 const retryDelayMs = Math.max(0, Number(process.env.EVAL_RETRY_DELAY_MS ?? 1500));
 let stoppedForBudget = false;
 for (const strategy of strategies) {
-  for (const item of cases) {
+  for (const item of evalCases) {
     if (completed[strategy].some((row) => row.id === item.id)) continue;
     const perAttemptMaximumCalls = strategy === "single" ? 1 : 9;
     const maximumCallsForRequest = perAttemptMaximumCalls * (maxCaseRetries + 1);

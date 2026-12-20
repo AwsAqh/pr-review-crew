@@ -101,15 +101,22 @@ The harness compares a single reviewer with the crew on 15 planted issues and fi
 
 ### Partial free-model run (pre-dedupe sample)
 
-On 2026-12-19, the harness was run with NVIDIA Nemotron 3 Ultra Free through OpenRouter. This table records the original pre-dedupe sample only; it is retained so the scorer penalty remains visible. After resetting the three old crew rows, two attempts ended with `Connection error`. A later attempt and a separate minimal tool-call probe both got HTTP 400; the OpenRouter error body said the Nvidia function endpoint was degraded and could not be invoked. The public OpenRouter site and models API returned HTTP 200, so the remaining failure is specific to this model provider route. No crew case completed after the changes. The current checkpoint contains all 20 single-agent cases and 0 of 20 crew cases. The historical rows below are not current results or a complete benchmark.
+This table records the original pre-dedupe sample for transparency. The crew row is historical, not a current result, and the table is not a complete benchmark.
 
 | Strategy | Cases complete | Scorer matches on planted cases | Scorer false-positive findings | Precision from completed rows | Recall | Clean diffs flagged | Mean case time | Estimated cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Single reviewer | 20/20 | 15/15 | 2 | 15/17 (88.2%) | 15/15 (100%) | 2/5 | 11.3 s | $0.00 |
 | Crew | 3/20 | 3/3 completed planted cases | 5 | 3/8 (37.5%) on completed rows | 3/15 dataset coverage; incomplete | — (no clean case completed) | 44.7 s | $0.00 |
 
-The scorer matches an expected file and at least one expected diagnostic term. Its 15/15 single-reviewer recall is an upper bound, not proof that every finding is correct; a manual spot-check of the first three planted cases confirmed those findings, but the other cases were not individually adjudicated. In the crew sample, the 8 findings were duplicates of the same three underlying bugs: three reports for bug-01, three for bug-02, and two for bug-03. The scorer counts only one match per planted case, so it labels the five repeated reports as false-positive findings. This points to a critic deduplication gap, not five distinct spurious bugs. The app now assigns each finding a stable issue category from its title and explanation. The critic is instructed to keep one clearest finding per defect, and a deterministic post-critic pass merges findings with the same normalized file, overlapping line ranges, and category. The targeted rerun has not completed: two requests failed with `Connection error`; a later inference request and minimal tool-call probe both returned HTTP 400 because the Nvidia function endpoint reported degraded status. No new crew row has been scored. These remain heuristic scorer results, not human-adjudicated findings. The single reviewer used 20 completed model calls. The three completed crew cases each used five calls and took 61.6, 39.1 and 33.4 seconds. A later crew case exceeded the 60-second per-agent timeout and was not scored. The harness retained the checkpoint at `eval-progress.json`; it did not write `eval-results.json`. Cost is the app's estimate for successful free-model calls, not an OpenRouter billing export. Crew precision is calculated only on its three completed rows, and crew recall is incomplete; do not compare those partial values with the full single-reviewer score.
+**What the 8 findings were.** They were repeated reports of the same three planted bugs: three reports for bug-01, three for bug-02, and two for bug-03. The scorer keeps its duplicate penalty because reviewers would see those repeats; it counts one match per planted case, so five repeated reports count as false-positive findings.
 
+**Recall caveat.** The scorer's 15/15 single-reviewer recall is an upper bound because a match needs only the expected file and one expected term. A manual spot-check confirmed the first three findings; the remaining cases were not individually adjudicated.
+
+**What changed.** The app assigns a stable issue category from finding text. The critic is instructed to keep one finding per defect, then code merges accepted findings with the same normalized file, overlapping line ranges, and category. The eval runner can reset selected crew rows and retry one transient case failure after 1.5 seconds.
+
+**Why there are no new results yet.** A targeted rerun got HTTP 400 from NVIDIA's function-call endpoint; no crew case completed. The checkpoint has 20/20 single cases and 0/20 crew cases. Remove this temporary outage note after a successful rerun.
+
+Successful free-model calls have estimated cost $0.00; this is the app's estimate, not an OpenRouter billing export. The prior 3/20 crew rows above are historical pre-dedupe results, not current checkpoint results.
 Commands to rerun the three previous crew cases with the updated critic and dedupe (set your own key in the current PowerShell session; do not commit it):
 
 ```powershell
@@ -121,6 +128,7 @@ $env:OUTPUT_USD_PER_MILLION = "0"
 $env:AGENT_MAX_TOKENS = "1000"
 $env:AGENT_TIMEOUT_MS = "120000"
 $env:MODEL_MAX_RETRIES = "0"
+$env:EVAL_CASE_IDS = "bug-01-null-deref,bug-02-inverted-auth,bug-03-off-by-one"
 $env:EVAL_RESET_CREW_IDS = "bug-01-null-deref,bug-02-inverted-auth,bug-03-off-by-one"
 $env:EVAL_MAX_PROVIDER_CALLS = "50"
 $env:EVAL_CASE_RETRIES = "1"
@@ -128,4 +136,4 @@ $env:EVAL_RETRY_DELAY_MS = "1500"
 npm run eval
 ```
 
-The runner resumes from `eval-progress.json` when the model and dataset size match. All 20 crew cases remain in the current checkpoint; at the observed five calls per case, that is about 100 calls before any retry calls, or roughly two days under OpenRouter's documented 50 free requests per day. OpenRouter says the daily limit becomes 1,000 free-model requests after purchasing at least $10 in credits. See the [OpenRouter free-model limits](https://openrouter.ai/docs/faq). The model was selected for its agent workflow and coding focus; see its [OpenRouter model page](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free). For a portfolio benchmark, finish all 20 cases for both strategies and use the generated full report.
+The runner resumes from `eval-progress.json` when the model and dataset size match. With the same model, the current checkpoint needs all 20 crew cases, about 100 calls before retries, or roughly two days at OpenRouter's documented 50 free requests per day. If you switch models, use a fresh checkpoint and rerun both strategies: about 120 calls total (20 single-agent and 100 crew) before retries. OpenRouter says the daily limit becomes 1,000 free-model requests after purchasing at least $10 in credits. See the [OpenRouter free-model limits](https://openrouter.ai/docs/faq). The model was selected for its agent workflow and coding focus; see its [OpenRouter model page](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free). For a portfolio benchmark, finish all 20 cases for both strategies and use the generated full report.
